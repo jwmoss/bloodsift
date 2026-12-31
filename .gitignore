@@ -4,3 +4,4 @@ bloodsift-report/
 ohsift-report/
 .DS_Store
 .comparison-path
+dist/

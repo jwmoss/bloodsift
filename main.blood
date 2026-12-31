@@ -23,7 +23,7 @@ pub fn main() fails { std.sys.IoError, std.Malformed, regex.Refused } {
             let arg = args[i]
             match arg {
                 "--help" | "-h" => {
-                    std.sys.Stdio.write_out(r#"bloodsift — review local Claude Code logs
+                    std.sys.Stdio.write_out(r#"bloodsift 1.0.0 — review local Claude Code logs
 Usage: bloodsift [options]
   --root PATH           Search ~/.claude/projects by default
   --out DIR             Write report.md and report.json under ./bloodsift-report
@@ -31,10 +31,12 @@ Usage: bloodsift [options]
   --include-all-models  Accept every assistant model
   --max-files N         Scan at most N files
   --json                Append a JSON summary to stdout
+  --version             Print the version
   --help, -h            Show help
 "#)?
                     return
                 }
+                "--version" => { std.sys.Stdio.write_out("bloodsift 1.0.0\n")?; return }
                 "--json" => { json = true }
                 "--include-all-models" => { all = true }
                 "--root" | "--out" | "--models" | "--max-files" => {
