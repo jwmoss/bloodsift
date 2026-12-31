@@ -2,6 +2,7 @@ name: CI
 on:
   push:
     branches: [main]
+    tags: ["v[0-9]+.[0-9]+.[0-9]+"]
   pull_request:
 
 permissions: {}
@@ -31,21 +32,38 @@ jobs:
           tar -xzf zizmor.tar.gz zizmor
           ./zizmor --offline "$GITHUB_WORKSPACE/.github/workflows"
 
-  test:
+  build:
     needs: verify-lockfile
     permissions:
       contents: read
-    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-15
+            platform: macos-arm64
+            digest: 67037f4b13d6e8eacfd9f320dac2a02f9f6fe393263bed06d02ba281db2d9ee1
+          - runner: ubuntu-24.04
+            platform: linux-x86_64
+            digest: 6722f48ec0407017595c0539682077132385607710f1657e3766884a6483365b
+          - runner: ubuntu-24.04-arm
+            platform: linux-arm64
+            digest: 657610f36a2c0b04148a651f2f1308f58ef304e11f2991a4b7e0ad2207db1bce
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 15
+    env:
+      PLATFORM: ${{ matrix.platform }}
     steps:
       - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
       - name: Install Blood 0.0.28
         working-directory: ${{ runner.temp }}
+        env:
+          DIGEST: ${{ matrix.digest }}
         run: |
-          curl --proto '=https' --proto-redir '=https' -fsSL --retry 3 -o blood.tar.gz https://github.com/anomalyco/blood/releases/download/v0.0.28/blood-0.0.28-linux-x86_64.tar.gz
-          echo '6722f48ec0407017595c0539682077132385607710f1657e3766884a6483365b  blood.tar.gz' | sha256sum -c -
+          curl --proto '=https' --proto-redir '=https' -fsSL --retry 3 -o blood.tar.gz "https://github.com/anomalyco/blood/releases/download/v0.0.28/blood-0.0.28-$PLATFORM.tar.gz"
+          echo "$DIGEST  blood.tar.gz" | shasum -a 256 -c -
           mkdir compiler
           tar -xzf blood.tar.gz -C compiler
           echo "$PWD/compiler" >> "$GITHUB_PATH"
@@ -57,4 +75,56 @@ jobs:
           blood --frozen lint
           blood --frozen test
           blood --frozen build --release -o bloodsift
+          if [ "$RUNNER_OS" = macOS ]; then
+            codesign --force --sign - bloodsift
+            codesign --verify bloodsift
+          fi
           python3 tests/cli.py
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            test "$(./bloodsift --version)" = "bloodsift ${GITHUB_REF_NAME#v}"
+          fi
+          mkdir dist
+          COPYFILE_DISABLE=1 tar -czf "dist/bloodsift-$PLATFORM.tar.gz" bloodsift LICENSE
+          python3 tests/installer.py
+      - uses: actions/upload-artifact@v7.0.2
+        with:
+          name: bloodsift-${{ matrix.platform }}
+          path: dist/*.tar.gz
+          if-no-files-found: error
+          retention-days: 3
+
+  test:
+    needs: build
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Require every native build
+        env:
+          RESULT: ${{ needs.build.result }}
+        run: test "$RESULT" = success
+
+  publish:
+    needs: test
+    if: github.event_name == 'push' && github.ref_type == 'tag' && github.repository == 'jwmoss/bloodsift' && !github.event.repository.private
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@v8.0.2
+        with:
+          pattern: bloodsift-*
+          merge-multiple: true
+          path: dist
+      - name: Publish tested archives from main
+        working-directory: dist
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          test "$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)" = "$GITHUB_SHA"
+          sha256sum bloodsift-{macos-arm64,linux-arm64,linux-x86_64}.tar.gz > SHA256SUMS
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag \
+            --title "Bloodsift $GITHUB_REF_NAME" --generate-notes \
+            bloodsift-{macos-arm64,linux-arm64,linux-x86_64}.tar.gz SHA256SUMS
