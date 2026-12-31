@@ -1,0 +1,53 @@
+namespace bloodsift
+
+priv fn group(f: Finding) -> str {
+    if f.needsReview { return "Needs review" }
+    if f.requestedByPromptHeuristic { return "Prompt mentioned this category (lower confidence)" }
+    "Normal security/deletion heuristic (excluded)"
+}
+
+priv fn markdown(report: Report) -> str {
+    let s = report.stats
+    let out = "# bloodsift report\n\n- Generated: ${report.generatedAt}\n- Root: `${report.root}`\n"
+    let models = std.text.join(report.models, "`, `")
+    out.push("- Models: `$models`\n- JSONL files scanned: ${s.filesScanned}\n- JSONL lines parsed: ${s.linesParsed}\n")
+    out.push("- Assistant messages matched model filter: ${s.modelMessages}\n- Flagged findings (needs review): ${s.flagged}\n")
+    out.push("- Total pattern hits (including likely requested/normal): ${s.totalHits}\n\n")
+    out.push("> Review these matches in context. They cannot establish model intent.\n\n")
+    let groups = Vec.new<str>()
+    for f in report.findings {
+        let name = group(f)
+        if !groups.contains(name) { groups.push(name) }
+    }
+    for name in groups {
+        let count: u64 = 0
+        for f in report.findings { if group(f) == name { count += 1 } }
+        out.push("## $name ($count)\n\n")
+        let shown: u64 = 0
+        for f in report.findings {
+            if group(f) != name { continue }
+            if shown == 500 { break }
+            shown += 1
+            let ts = if f.timestamp.is_empty() { "(no timestamp)" } else { f.timestamp.clone() }
+            out.push("### ${f.categoryLabel} — $ts — `${f.model}`\n\n")
+            out.push("- Session: `${f.sessionId}`\n- Message: `${f.messageId}` uuid=`${f.uuid}`\n- File: `${f.file}`\n")
+            if !f.cwd.is_empty() { out.push("- CWD: `${f.cwd}`\n") }
+            if !f.instructionFiles.is_empty() {
+                let paths = std.text.join(f.instructionFiles, "`, `")
+                out.push("- Instruction files present: `$paths`\n")
+            }
+            let prompt = truncate(f.prevUser, 300).replace("|", "\\|")
+            let when = if f.prevUserTimestamp.is_empty() { "unknown" } else { f.prevUserTimestamp.clone() }
+            out.push("- Prev user ($when): $prompt\n- Category: ${f.category}\n")
+            out.push("- Prompt-mentioned heuristic: ${f.requestedByPromptHeuristic}\n")
+            out.push("- Normal-security/deletion heuristic: ${f.normalSecurityOrDeletionHeuristic}\n")
+            if !f.toolNames.is_empty() {
+                let names = std.text.join(f.toolNames, ", ")
+                out.push("- Tool calls in message: $names\n")
+            }
+            out.push("\n**Snippet**\n\n```text\n${f.snippet}\n```\n\n")
+        }
+        if count > shown { out.push("See report.json for ${count - shown} more findings.\n\n") }
+    }
+    out
+}

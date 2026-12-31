@@ -1,32 +1,60 @@
 name: CI
-
 on:
-  pull_request:
   push:
     branches: [main]
-  workflow_dispatch:
+  pull_request:
 
 permissions: {}
 
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
-  test:
+  verify-lockfile:
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     permissions:
       contents: read
     steps:
-      - name: Checkout
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
-
-      - name: Setup Node
-        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+      - uses: github/gh-actions-lock@verify/v0.5.1
         with:
-          node-version: "24"
-          package-manager-cache: false
+          args: --verify --fail-on-warning
+      - name: Audit workflows with zizmor
+        run: |
+          cd "$RUNNER_TEMP"
+          curl --proto '=https' --proto-redir '=https' -fsSL --retry 3 -o zizmor.tar.gz https://github.com/zizmorcore/zizmor/releases/download/v1.34.0/zizmor-x86_64-unknown-linux-gnu.tar.gz
+          echo '00033f081cb32597a3b65c1eb127d463fa2ea3a568ff3f0c0a0b7eeb4c0fed50  zizmor.tar.gz' | sha256sum -c -
+          tar -xzf zizmor.tar.gz zizmor
+          ./zizmor --offline "$GITHUB_WORKSPACE/.github/workflows"
 
-      - name: Install
-        run: npm ci --ignore-scripts
-
-      - name: Test
-        run: npm test
+  test:
+    needs: verify-lockfile
+    permissions:
+      contents: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Blood 0.0.28
+        working-directory: ${{ runner.temp }}
+        run: |
+          curl --proto '=https' --proto-redir '=https' -fsSL --retry 3 -o blood.tar.gz https://github.com/anomalyco/blood/releases/download/v0.0.28/blood-0.0.28-linux-x86_64.tar.gz
+          echo '6722f48ec0407017595c0539682077132385607710f1657e3766884a6483365b  blood.tar.gz' | sha256sum -c -
+          mkdir compiler
+          tar -xzf blood.tar.gz -C compiler
+          echo "$PWD/compiler" >> "$GITHUB_PATH"
+      - name: Check, build and test
+        run: |
+          blood pkg fetch
+          git diff --exit-code -- package.lock
+          blood --frozen check
+          blood --frozen lint
+          blood --frozen test
+          blood --frozen build --release -o bloodsift
+          python3 tests/cli.py

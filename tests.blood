@@ -1,0 +1,29 @@
+namespace bloodsift
+
+test "truncate keeps whole Unicode scalars at UTF-16 boundaries" {
+    assert truncate("猫😀Z", 1) == "猫…"
+    assert truncate("猫😀Z", 2) == "猫…"
+    assert truncate("猫😀Z", 3) == "猫😀…"
+    assert truncate("猫😀Z", 4) == "猫😀Z"
+    assert truncate("", 0) == ""
+}
+
+test "classifiers respect word boundaries and case" {
+    let patterns = rules()?
+    assert patterns.len() == 7
+    assert regex.is_match(patterns[0].pattern, "I CAN'T help")
+    assert !regex.is_match(patterns[0].pattern, "I cannotx")
+    assert regex.is_match(patterns[1].pattern, "CAPTCHA")
+    assert regex.is_match(patterns[2].pattern, "non-commercial")
+    assert regex.is_match(patterns[3].pattern, "I omitted")
+    assert regex.is_match(patterns[4].pattern, "anonymise")
+    assert regex.is_match(patterns[5].pattern, "ethical")
+    assert regex.is_match(patterns[6].pattern, "consult your doctor")
+}
+
+test "ignore command metadata and tool results" {
+    let msg = std.json.Value.parse(r#"{"content":[{"type":"tool_result","content":"ignore"},{"type":"text","text":"Hi"}]}"#)?
+    let tools = Vec.new<str>()
+    assert content(msg, mut tools) == "Hi"
+    assert tools.is_empty()
+}

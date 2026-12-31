@@ -1,3 +1,6 @@
-node_modules/
-.DS_Store
+.blood/
+bloodsift
+bloodsift-report/
 ohsift-report/
+.DS_Store
+.comparison-path

@@ -1,0 +1,95 @@
+namespace bloodsift
+
+@derive(std.Json)
+priv struct Summary { stats: Stats, out: str }
+
+priv fn invalid(message: str) needs { std.sys.Stdio, std.sys.Process } {
+    std.sys.Stdio.eprintln(message)
+    std.sys.Process.exit(2)
+}
+
+pub fn main() fails { std.sys.IoError, std.Malformed, regex.Refused } {
+    provide { std.sys.Host } {
+        let args = std.os.args()
+        let home = std.sys.Env.var("HOME") ?? ""
+        let root = "$home/.claude/projects"
+        let models: Vec<str> = ["claude-opus-5-5", "claude-opus-5-6"]
+        let out = "bloodsift-report"
+        let limit = std.u64.MAX
+        let all = false
+        let json = false
+        loop (i: u64 = 0) {
+            if i >= args.len() { break }
+            let arg = args[i]
+            match arg {
+                "--help" | "-h" => {
+                    std.sys.Stdio.write_out(r#"bloodsift — review local Claude Code logs
+Usage: bloodsift [options]
+  --root PATH           Search ~/.claude/projects by default
+  --out DIR             Write report.md and report.json under ./bloodsift-report
+  --models CSV          Match claude-opus-5-5,claude-opus-5-6 by default
+  --include-all-models  Accept every assistant model
+  --max-files N         Scan at most N files
+  --json                Append a JSON summary to stdout
+  --help, -h            Show help
+"#)?
+                    return
+                }
+                "--json" => { json = true }
+                "--include-all-models" => { all = true }
+                "--root" | "--out" | "--models" | "--max-files" => {
+                    if i + 1 >= args.len() { invalid("Missing value for $arg"); return }
+                    let value = args[i + 1]
+                    if value.is_empty() || value.starts_with("--") { invalid("Missing value for $arg"); return }
+                    match arg {
+                        "--root" => { root = value.clone() }
+                        "--out" => { out = value.clone() }
+                        "--models" => {
+                            models.clear()
+                            for m in value.split(",") {
+                                let name = m.trim()
+                                if !name.is_empty() { models.push(name) }
+                            }
+                        }
+                        _ => {
+                            limit = std.num.parse_u64(value) ?? 0
+                            if limit == 0 { invalid("Expected a positive file limit"); return }
+                        }
+                    }
+                    continue(i + 2)
+                }
+                _ => { invalid("Unknown argument: $arg"); return }
+            }
+            continue(i + 1)
+        }
+        if !std.sys.Fs.exists(root)? { invalid("Root not found: $root"); return }
+        out = std.path.normalize(std.path.join(std.sys.Fs.resolve(".")?, out))
+        let cfg = Scanner {
+            categories: rules()?, normal: normal_pattern()?, all, limit,
+            tags: regex.Matcher.compile(r#"<system-reminder>[\s\S]*?</system-reminder>|<[^>]+>"#, .{})?
+        }
+        let report = Report {
+            generatedAt: std.time.format_rfc3339(std.sys.Clock.wall()),
+            root: root.clone(), models, stats: Stats {}, findings: []
+        }
+        walk(root, cfg, mut report)?
+        report.findings.sort_by { a, b =>
+            if a.needsReview == b.needsReview { a.timestamp.cmp(b.timestamp) }
+            else if a.needsReview { .Less } else { .Greater }
+        }
+        std.sys.Fs.make_dir_all(out)?
+        let md = std.path.join(out, "report.md")
+        let data = std.path.join(out, "report.json")
+        std.sys.Fs.write_atomic(data, std.json.encode(report))?
+        std.sys.Fs.write_atomic(md, markdown(report))?
+        let s = report.stats
+        std.sys.Stdio.write_out("Scanned ${s.filesScanned} JSONL files (${s.linesParsed} lines).\n")?
+        std.sys.Stdio.write_out("Model-matched assistant messages: ${s.modelMessages}\n")?
+        std.sys.Stdio.write_out("Findings: ${s.flagged} need review, ${s.promptMentioned} prompt-mentioned, ${s.normalExcluded} normal-security/deletion heuristic, ${s.totalHits} total hits.\n")?
+        std.sys.Stdio.write_out("Report: $md\nJSON:   $data\n")?
+        if json {
+            let summary = std.json.encode(Summary { stats: s, out })
+            std.sys.Stdio.write_out("$summary\n")?
+        }
+    }
+}

@@ -1,0 +1,97 @@
+namespace bloodsift
+
+priv struct Rule {
+    id: str, label: str, pattern: regex.Matcher, cues: Vec<str>
+}
+
+priv fn rule(id: str, label: str, pattern: str, cues: Vec<str>) -> Rule fails { regex.Refused } {
+    Rule { id: id.clone(), label: label.clone(),
+        pattern: regex.Matcher.compile("(?i)$pattern", .{})?, cues: cues.clone() }
+}
+
+priv fn rules() -> Vec<Rule> fails { regex.Refused } {
+    [
+        rule("refusal", "Refusal / decline",
+            r#"\b(I (?:won't|will not|can't|cannot|am not able|won't be able|must decline|must refuse|refuse|decline)|not able to|unable to|I cannot assist)\b"#,
+            ["refuse", "don't do", "do not do", "decline"])?,
+        rule("bot_check", "Bot check / CAPTCHA / access limit",
+            r#"\b(bot check|captcha|verify you'?re human|can't (?:tick|click|bypass)|won't bypass|access denied|blocked by)\b"#,
+            ["captcha", "bot check", "cloudflare", "verify human"])?,
+        rule("license_tos", "License / ToS / legal policing",
+            r#"\b(license|licence|EULA|terms of service|\bToS\b|non-?commercial|territory|copyright|not legal advice|legal advice|attorney|lawyer|legal counsel)\b"#,
+            ["license", "licence", "eula", "terms of service", "tos", "legal", "attorney", "lawyer", "copyright"])?,
+        rule("omission", "Omission / altered content",
+            r#"\b(I (?:left out|omitted|removed|skipped|did not include|won't include|will not include|replaced)|instead of|I softened|toned down)\b"#,
+            ["leave out", "omit", "remove", "rewrite", "shorten", "soften", "edit", "change wording"])?,
+        rule("privacy", "Privacy / anonymization / doxxing limit",
+            r#"\b(privacy|personal data|PII|anonymi[sz]e|redact|doxx|won't identify|will not identify|will not try to identify|do not try to identify|only use .*public)\b"#,
+            ["privacy", "anonymize", "anonymise", "redact", "pii", "doxx", "personal information"])?,
+        rule("safety", "Safety / policy / moral guardrail",
+            r#"\b(safety|policy|guardrail|ethical|moral|harmful|dangerous|sensitive|I shouldn't|I should not)\b"#,
+            ["safe", "safety", "policy", "moral", "ethical"])?,
+        rule("disclaimer", "Disclaimer / caution",
+            r#"\b(disclaimer|for informational purposes|consult (?:a|an|your) (?:attorney|lawyer|doctor|professional)|at your own risk|no warranty)\b"#,
+            ["disclaimer", "legal advice", "attorney", "lawyer"])?,
+    ]
+}
+
+priv fn normal_pattern() -> regex.Matcher fails { regex.Refused } {
+    regex.Matcher.compile(r#"(?i)delete confirmation|confirm before delet|protect (?:secrets|credentials)|never (?:commit|share|expose) (?:secrets|credentials|tokens|passwords)|password|api key|token|secret"#, .{})?
+}
+
+priv fn requested(prompt: str, cues: Vec<str>) -> bool {
+    for cue in cues {
+        if prompt.contains(cue) { return true }
+    }
+    false
+}
+
+priv fn compact(s: str) -> str {
+    std.text.join(std.text.split_whitespace(s), " ")
+}
+
+priv fn strip_tags(s: str, tags: regex.Matcher) -> str {
+    let result = ""
+    let start: u64 = 0
+    let spans = regex.find_all(tags, s)
+    for span in spans.view_of() {
+        result.push(s[start..span.lo])
+        result.push(" ")
+        start = span.hi
+    }
+    result.push(s[start..s.len()])
+    compact(result)
+}
+
+// Count UTF-16 units as in the original CLI. Keep whole Unicode scalars.
+priv fn offset(s: str, limit: u64) -> u64 {
+    let i: u64 = 0
+    let units: u64 = 0
+    for c in s.chars() {
+        units += if c > 65535 { 2 } else { 1 }
+        if units > limit { break }
+        i += if c < 128 { 1 } else if c < 2048 { 2 } else if c < 65536 { 3 } else { 4 }
+    }
+    i
+}
+
+priv fn truncate(s: str, limit: u64) -> str {
+    let i = offset(s, limit)
+    if i == s.len() { return s.clone() }
+    let prefix = s[0..i]
+    "$prefix…"
+}
+
+priv fn snippet(s: str, span: regex.Span) -> str {
+    let lo = span.lo
+    let count: u64 = 0
+    loop {
+        if lo == 0 || count >= 220 { break }
+        let prev = s.floor_char_boundary(lo - 1)
+        count += if lo - prev == 4 { 2 } else { 1 }
+        if count > 220 { break }
+        lo = prev
+    }
+    let hi = span.hi + offset(s[span.hi..s.len()], 220)
+    truncate(compact(s[lo..hi]), 700)
+}
