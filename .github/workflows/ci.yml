@@ -33,6 +33,7 @@ jobs:
           ./zizmor --offline "$GITHUB_WORKSPACE/.github/workflows"
 
   build:
+    name: build (${{ matrix.platform }})
     needs: verify-lockfile
     permissions:
       contents: read

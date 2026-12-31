@@ -1,10 +1,11 @@
 """Run the installer against the native archive without a network request."""
+
 import hashlib
 import os
-from pathlib import Path
 import subprocess
 import tempfile
 import unittest
+from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -25,12 +26,18 @@ class Install(unittest.TestCase):
             'cp "$HOME/${1##*/}" "$3"\n'
         )
         curl.chmod(0o755)
-        self.env = dict(os.environ, HOME=str(self.tmp), PATH=f"{self.tmp}:{os.environ['PATH']}")
+        self.env = dict(
+            os.environ, HOME=str(self.tmp), PATH=f"{self.tmp}:{os.environ['PATH']}"
+        )
         self.binary = self.tmp / ".local/bin/bloodsift"
 
     def install(self):
         return subprocess.run(
-            ["sh", ROOT / "install.sh"], env=self.env, text=True, capture_output=True,
+            ["sh", ROOT / "install.sh"],
+            env=self.env,
+            check=False,
+            text=True,
+            capture_output=True,
         )
 
     def test_install_and_failed_upgrade(self):
