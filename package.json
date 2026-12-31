@@ -1,0 +1,21 @@
+{
+  "name": "ohsift",
+  "version": "0.1.0",
+  "description": "Scan local Claude Code session logs for unrequested Opus guardrails, refusals, omissions, and license/ToS policing. Local-only.",
+  "license": "MIT",
+  "type": "module",
+  "bin": {
+    "ohsift": "bin/cli.js"
+  },
+  "files": [
+    "bin",
+    "README.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=18"
+  },
+  "scripts": {
+    "test": "node --test"
+  }
+}
