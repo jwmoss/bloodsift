@@ -62,7 +62,11 @@ def formula(tag, hashes):
         url = f"https://github.com/{REPO}/releases/download/{tag}/{asset}"
         return f'url "{url}"\n{" " * indent}sha256 "{hashes[asset]}"'
 
-    return f'''class Bloodsift < Formula
+    return f'''# typed: strict
+# frozen_string_literal: true
+
+# Native builds from the Bloodsift release.
+class Bloodsift < Formula
   desc "Review local Claude Code transcripts for refusals and omissions"
   homepage "https://github.com/{REPO}"
   version "{tag[1:]}"
@@ -71,7 +75,9 @@ def formula(tag, hashes):
   on_macos do
     depends_on arch: :arm64
 
-    {source("macos-arm64", 4)}
+    on_arm do
+      {source("macos-arm64", 6)}
+    end
   end
 
   on_linux do
